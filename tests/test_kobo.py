@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from kobobridge.abs import AudiobookshelfError, Book, item_uuid
-from kobobridge.kobo import SYNC_ITEM_LIMIT, cover_width, select_for_sync
+from kobobridge.kobo import SYNC_ITEM_LIMIT, cover_width, is_new, select_for_sync
 from kobobridge.synctoken import EPOCH, HEADER, SyncToken
 
 from conftest import item, loads
@@ -279,8 +279,6 @@ def test_a_group_larger_than_one_batch_is_sent_whole_over_two_rounds():
 
 
 def test_the_tail_of_a_split_group_still_goes_out_as_new():
-    from kobobridge.kobo import is_new
-
     books = [_book(i, 1000) for i in range(SYNC_ITEM_LIMIT + 5)]
     first, token, more = select_for_sync(books, SyncToken())
     assert more is True and token.books_last_id == first[-1].item_id
@@ -293,18 +291,35 @@ def test_the_tail_of_a_split_group_still_goes_out_as_new():
     assert not is_new(books[0], done)
 
 
-def test_the_created_cursor_only_covers_what_was_actually_sent():
+def test_the_created_cursor_never_passes_a_book_still_waiting():
     books = [_book(i, 1000 + i) for i in range(SYNC_ITEM_LIMIT + 5)]
     batch, partial, more = select_for_sync(books, SyncToken())
     assert more is True
     # Books still waiting must stay ahead of the cursor, or they would arrive announced as
     # merely changed on a device that has never seen them.
-    assert partial.books_last_created == max(book.created for book in batch)
-    assert partial.books_last_created < max(book.created for book in books)
     rest, complete, still_more = select_for_sync(books, partial)
     assert still_more is False
     assert all(book.created > partial.books_last_created for book in rest)
     assert complete.books_last_created == max(book.created for book in books)
+
+
+def test_a_book_added_early_and_edited_late_goes_out_as_new():
+    books = [_book(i, 1000 + i) for i in range(SYNC_ITEM_LIMIT * 2 + 5)]
+    early = books[5]
+    early.modified = max(book.modified for book in books) + timedelta(seconds=60)
+
+    token, sent, more = SyncToken(), [], True
+    while more:
+        batch, following, more = select_for_sync(books, token)
+        assert all(is_new(book, token) for book in batch)
+        sent += [book.item_id for book in batch]
+        token = following
+    assert sorted(sent) == sorted(book.item_id for book in books)
+
+    early.modified += timedelta(seconds=60)
+    batch, _, _ = select_for_sync(books, token)
+    assert batch == [early]
+    assert not is_new(early, token)
 
 
 def test_paging_terminates_and_sends_each_book_once():
