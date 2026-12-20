@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Reading progress now survives a restart. The bridge kept it in memory only, so every restart of the bridge or its container lost it, although the README says it is kept in a file. It is now written to `kobobridge/reading-state.json` under `$XDG_DATA_HOME`, or under `~/.local/share` when that is not set. In the container image that is `/data/kobobridge/reading-state.json`, so it lasts as long as the volume mounted on `/data`.
+- A book is no longer reported as changed to a reader that never received it. In a sync sent over several batches, the cursor on the time a book was added moved forward after each batch, so a book added early and edited late, which falls in a later batch, was already behind that cursor and was sent as a change to a book the reader did not have. The cursor now moves only once the last batch is sent.
+
+Both fixed by @JimminyRiggit, in pull requests 8 and 9, with a test for each.
+
 ## 0.2.1
 
 - More than a hundred books sharing one modified time in Audiobookshelf now all reach the reader. A sync is sent in batches of a hundred, and the reader's cursor is a time. When a whole batch shared one time, as after a bulk import or a bulk edit, the cursor moved onto that time and every book of the group past the first hundred was skipped for good. The cursor now also carries the identifier of the last book sent when it stops inside such a group, and the next batch resumes there. Tokens written by earlier versions still read as before.
