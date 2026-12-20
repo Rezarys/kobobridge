@@ -325,11 +325,12 @@ def select_for_sync(books, token):
         new_token.books_last_modified = max(book.modified for book in batch)
         if split_group:
             new_token.books_last_id = batch[-1].item_id
-        # Only over the batch that was actually sent. A book still waiting for the next batch
-        # must not be labelled as merely changed when it finally goes out.
-        new_token.books_last_created = max(
-            [token.books_last_created] + [book.created for book in batch]
-        )
+        # Held until the last batch. A book still waiting must not be labelled as merely
+        # changed when it finally goes out.
+        if not more:
+            new_token.books_last_created = max(
+                [token.books_last_created] + [book.created for book in books]
+            )
     return batch, new_token, more
 
 
