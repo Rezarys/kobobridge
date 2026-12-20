@@ -203,6 +203,8 @@ class Audiobookshelf:
         ).json()
         found = []
         for item in payload.get("results") or []:
+            if item.get("isMissing"):
+                continue
             media = item.get("media") or {}
             fmt = str(media.get("ebookFormat") or "").lower().lstrip(".")
             if fmt.split(".")[0] not in EBOOK_FORMATS:

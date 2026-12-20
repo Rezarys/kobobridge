@@ -200,3 +200,17 @@ def test_a_cover_is_asked_for_as_jpeg(monkeypatch):
     # keeping its own proportions, and would make the server cache one rendering per pair of
     # dimensions rather than one per width.
     assert seen == {"format": "jpeg", "width": 360}
+
+
+def test_an_item_whose_files_are_missing_is_not_offered():
+    gone = dict(item("li_gone", "Gone"), isMissing=True)
+    here = dict(item("li_here", "Here"), isMissing=False)
+
+    class Session:
+        headers = {}
+
+        def get(self, url, **kwargs):
+            return FakeResponse(payload={"results": [gone, here]})
+
+    client = Audiobookshelf("http://abs.local:13378", "abs-token", session=Session())
+    assert [book.item_id for book in client.books("lib-1")] == ["li_here"]
