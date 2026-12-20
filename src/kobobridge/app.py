@@ -15,6 +15,7 @@ from .state import (
     EbookSizeStore,
     ReadingStateStore,
     collection_seen_path,
+    default_path,
     size_cache_path,
 )
 from . import kobo, license
@@ -60,7 +61,9 @@ class Bridge:
             sizes=EbookSizeStore(size_cache_path()),
         )
         self.reading_states = (
-            reading_states if reading_states is not None else ReadingStateStore()
+            reading_states
+            if reading_states is not None
+            else ReadingStateStore(default_path())
         )
         self._clock = clock
         self._lock = threading.Lock()
