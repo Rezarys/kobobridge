@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- A book whose files are missing from disk is no longer offered to the reader. Audiobookshelf keeps such an item in the library listing and marks it `isMissing`; the bridge went on offering it, so a reader could list a book it cannot download. Items marked `isMissing` are now skipped when a library is listed. A book already on a reader stays there: the bridge never tells a reader to remove a book.
+
+Fixed by @JimminyRiggit, in pull request 10, with a test.
+
 ## 0.2.2
 
 - Reading progress now survives a restart. The bridge kept it in memory only, so every restart of the bridge or its container lost it, although the README says it is kept in a file. It is now written to `kobobridge/reading-state.json` under `$XDG_DATA_HOME`, or under `~/.local/share` when that is not set. In the container image that is `/data/kobobridge/reading-state.json`, so it lasts as long as the volume mounted on `/data`.
