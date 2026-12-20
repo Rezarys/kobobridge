@@ -10,12 +10,16 @@ from base64 import b64decode, b64encode
 from datetime import datetime, timezone
 
 HEADER = "x-kobo-synctoken"
-VERSION = "1-1-0"
+VERSION = "1-2-0"
 MIN_VERSION = "1-0-0"
 
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 _FIELDS = ("books_last_created", "books_last_modified")
+# The identifier of the last book sent, which breaks ties between books sharing the modified
+# stamp the cursor sits on. Absent from tokens written before 0.2.1; absent means every book
+# at that stamp was sent, which is what those versions assumed.
+_ID_FIELD = "books_last_id"
 
 
 def to_epoch(moment):
@@ -32,9 +36,16 @@ def from_epoch(value):
 class SyncToken:
     """A cursor over the library, carried by the device."""
 
-    def __init__(self, books_last_created=EPOCH, books_last_modified=EPOCH):
+    def __init__(self, books_last_created=EPOCH, books_last_modified=EPOCH, books_last_id=None):
         self.books_last_created = books_last_created
         self.books_last_modified = books_last_modified
+        self.books_last_id = books_last_id
+
+    def is_behind(self, book):
+        """True when ``book`` sits after this cursor and has not been sent yet."""
+        if book.modified != self.books_last_modified:
+            return book.modified > self.books_last_modified
+        return self.books_last_id is not None and book.item_id > self.books_last_id
 
     @classmethod
     def from_headers(cls, headers):
@@ -57,14 +68,23 @@ class SyncToken:
                 raise ValueError("token carries no data object")
         except Exception:
             return cls()
-        return cls(**{name: from_epoch(data.get(name)) for name in _FIELDS})
+        last_id = data.get(_ID_FIELD)
+        if not isinstance(last_id, str):
+            last_id = None
+        return cls(
+            books_last_id=last_id,
+            **{name: from_epoch(data.get(name)) for name in _FIELDS}
+        )
 
     def to_header_value(self):
-        payload = {
-            "version": VERSION,
-            "data": {name: to_epoch(getattr(self, name)) for name in _FIELDS},
-        }
+        data = {name: to_epoch(getattr(self, name)) for name in _FIELDS}
+        if self.books_last_id is not None:
+            data[_ID_FIELD] = self.books_last_id
+        payload = {"version": VERSION, "data": data}
         return b64encode(json.dumps(payload).encode()).decode("utf-8")
 
     def __repr__(self):
-        return "SyncToken(created={0.books_last_created}, modified={0.books_last_modified})".format(self)
+        return (
+            "SyncToken(created={0.books_last_created}, modified={0.books_last_modified}, "
+            "id={0.books_last_id})"
+        ).format(self)

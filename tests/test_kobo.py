@@ -153,6 +153,43 @@ def test_a_large_library_is_listed_once_for_the_whole_sync(config, kobo_url):
     assert len([call for call in upstream.calls if call[0] == "all_books"]) == 1
 
 
+def test_over_a_hundred_books_sharing_one_stamp_all_reach_the_reader(config, kobo_url):
+    """Through the endpoint and the header, as the reader sees it."""
+    from kobobridge.app import create_app
+    from kobobridge.state import ReadingStateStore
+    from conftest import FakeAudiobookshelf
+
+    count = SYNC_ITEM_LIMIT + 5
+    upstream = FakeAudiobookshelf(
+        items=[
+            item(
+                "li_{0:04d}".format(index),
+                "Book {0}".format(index),
+                added=1_600_000_000_000,
+                updated=1_600_000_000_000,
+            )
+            for index in range(count)
+        ]
+    )
+    client = create_app(
+        config, client=upstream, reading_states=ReadingStateStore(path=None)
+    ).test_client()
+
+    titles, rounds, token = [], 0, None
+    while True:
+        headers = {HEADER: token} if token else {}
+        response = client.get(kobo_url("/v1/library/sync"), headers=headers)
+        titles += [entry["NewEntitlement"]["BookMetadata"]["Title"] for entry in loads(response)]
+        rounds += 1
+        token = response.headers[HEADER]
+        if response.headers.get("x-kobo-sync") != "continue":
+            break
+        assert rounds < 10
+
+    assert len(titles) == len(set(titles)) == count
+    assert loads(client.get(kobo_url("/v1/library/sync"), headers={HEADER: token})) == []
+
+
 def test_a_later_sync_still_sees_a_book_added_since(client, kobo_url, upstream):
     """The guard on the rule above: only a sync the bridge said was unfinished reuses a list.
 
@@ -222,6 +259,38 @@ def test_a_group_larger_than_one_batch_is_still_sent():
     batch, _, more = select_for_sync(books, SyncToken())
     assert more is True
     assert len(batch) == SYNC_ITEM_LIMIT
+
+
+def test_a_group_larger_than_one_batch_is_sent_whole_over_two_rounds():
+    # Over a hundred books sharing one modified stamp, as after a bulk import or edit. The
+    # first round sends a hundred of them; the rest must follow on the next round instead of
+    # being skipped because the cursor already sits on their timestamp.
+    books = [_book(i, 1000) for i in range(SYNC_ITEM_LIMIT + 5)] + [_book(900, 2000)]
+    token, seen, rounds = SyncToken(), [], 0
+    while True:
+        batch, token, more = select_for_sync(books, token)
+        seen.extend(book.item_id for book in batch)
+        rounds += 1
+        assert rounds < 10, "paging must not loop"
+        if not more:
+            break
+    assert sorted(seen) == sorted(book.item_id for book in books)
+    assert len(seen) == len(set(seen))
+
+
+def test_the_tail_of_a_split_group_still_goes_out_as_new():
+    from kobobridge.kobo import is_new
+
+    books = [_book(i, 1000) for i in range(SYNC_ITEM_LIMIT + 5)]
+    first, token, more = select_for_sync(books, SyncToken())
+    assert more is True and token.books_last_id == first[-1].item_id
+    rest, done, still_more = select_for_sync(books, token)
+    assert len(rest) == 5 and still_more is False
+    assert all(is_new(book, token) for book in rest)
+    # Once the group is through, the cursor no longer points inside it, so a later edit of
+    # one of these books comes back as changed.
+    assert done.books_last_id is None
+    assert not is_new(books[0], done)
 
 
 def test_the_created_cursor_only_covers_what_was_actually_sent():

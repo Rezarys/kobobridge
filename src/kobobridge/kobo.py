@@ -302,16 +302,20 @@ def select_for_sync(books, token):
     changed, which is why it never takes part in the filter: doing so would resend books that
     the device already holds every time a batch was cut short.
     """
-    candidates = [book for book in books if book.modified > token.books_last_modified]
+    candidates = [book for book in books if token.is_behind(book)]
     candidates.sort(key=lambda book: (book.modified, book.item_id))
     batch, rest = candidates[:SYNC_ITEM_LIMIT], candidates[SYNC_ITEM_LIMIT:]
     more = bool(rest)
+    split_group = False
     if more:
-        # Never park the cursor in the middle of a group of books sharing one timestamp: the
-        # rest of that group would be skipped forever on the next sync.
+        # Avoid parking the cursor in the middle of a group of books sharing one timestamp.
         boundary = rest[0].modified
         trimmed = [book for book in batch if book.modified < boundary]
-        # Unless the whole batch shares that timestamp, in which case send it and move on.
+        # Unless the whole batch shares that timestamp. Then the cursor stops inside the group
+        # and carries the identifier of the last book sent, so the next round resumes there.
+        # Without it the rest of the group was skipped for good: a bulk import or edit that
+        # gave more than a hundred books one stamp lost everything past the first hundred.
+        split_group = not trimmed
         batch = trimmed or batch
     new_token = SyncToken(
         books_last_created=token.books_last_created,
@@ -319,12 +323,26 @@ def select_for_sync(books, token):
     )
     if batch:
         new_token.books_last_modified = max(book.modified for book in batch)
+        if split_group:
+            new_token.books_last_id = batch[-1].item_id
         # Only over the batch that was actually sent. A book still waiting for the next batch
         # must not be labelled as merely changed when it finally goes out.
         new_token.books_last_created = max(
             [token.books_last_created] + [book.created for book in batch]
         )
     return batch, new_token, more
+
+
+def is_new(book, token):
+    """Whether ``book`` goes out as new rather than as changed.
+
+    When the last round stopped inside a group of books sharing one stamp, the rest of that
+    group usually shares the created stamp of the books already sent too, and it has never
+    reached the device either.
+    """
+    if book.created > token.books_last_created:
+        return True
+    return token.books_last_id is not None and book.created == token.books_last_created
 
 
 @bp.route("/v1/library/sync")
@@ -351,11 +369,7 @@ def sync():
             "BookMetadata": book_metadata(book),
             "ReadingState": reading_state(book),
         }
-        key = (
-            "NewEntitlement"
-            if book.created > token.books_last_created
-            else "ChangedEntitlement"
-        )
+        key = "NewEntitlement" if is_new(book, token) else "ChangedEntitlement"
         results.append({key: entitlement})
 
     library.sync_unfinished = more

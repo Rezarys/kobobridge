@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- More than a hundred books sharing one modified time in Audiobookshelf now all reach the reader. A sync is sent in batches of a hundred, and the reader's cursor is a time. When a whole batch shared one time, as after a bulk import or a bulk edit, the cursor moved onto that time and every book of the group past the first hundred was skipped for good. The cursor now also carries the identifier of the last book sent when it stops inside such a group, and the next batch resumes there. Tokens written by earlier versions still read as before.
+
 ## 0.2.0
 
 - `KOBOBRIDGE_COLLECTION_ID` syncs one Audiobookshelf collection instead of the whole library. It needs a paid key in `KOBOBRIDGE_LICENSE_KEY`; sales are not open yet, so in this version no key unlocks it. Without a valid key the bridge logs why and syncs the whole library, exactly as before. Syncing the whole library stays free, and so does every bug fix. The code is MIT like the rest; the key is how you pay for the feature, not a permission you need.
